@@ -1,0 +1,39 @@
+# Editors and operating-system files
+.vscode/
+.idea/
+.DS_Store
+
+# Python environments, caches, and test output
+.venv/
+.env
+.env.*
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# Generated EDA artifacts and reproducible run records
+runs/
+build/
+*.vvp
+*.vcd
+*.saif
+*.sdf
+*.spef
+
+# Locally built toolchains (OpenSTA/OpenROAD/CUDD)
+.tools/
+
+# Local API key (never commit)
+.api_key
+tests/
+teaching.md
+
+# Local model provider settings (no secrets)
+.model_settings.json
+
+# Local agent failure memory
+ai_eda/agent/l1_failure_memory.json
+ai_eda/agent/l1_failure_memory.lock
