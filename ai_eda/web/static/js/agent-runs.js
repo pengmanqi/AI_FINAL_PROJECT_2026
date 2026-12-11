@@ -392,6 +392,9 @@ async function runAgent(resumeFrom = null) {
     const job = await api("/api/agent/jobs", {
       method: "POST",
       body: JSON.stringify({
+        temperature: Number($("#agent-temperature").value),
+        thinking: $("#agent-thinking").checked,
+        reasoning_effort: $("#agent-reasoning-effort").value,
         max_tokens: Number($("#agent-max-tokens").value || 60000),
         max_calls: Number($("#agent-max-calls")?.value || 100),
         max_repair_attempts: Math.max(0, Math.min(3, Number($("#agent-max-repair-attempts")?.value || 4) - 1)),

@@ -2,6 +2,37 @@
 
 const CUSTOM_TASK_DRAFT_KEY = "ai-eda-custom-task-prompt-v1";
 const CUSTOM_TASK_SPEC_DRAFT_KEY = "ai-eda-custom-task-spec-v1";
+const CUSTOM_TASK_FEEDBACK_KEY = "ai-eda-custom-feedback-v1";
+let customFeedback = [];
+try { customFeedback = JSON.parse(localStorage.getItem(CUSTOM_TASK_FEEDBACK_KEY) || "[]"); } catch {}
+if (!Array.isArray(customFeedback)) customFeedback = [];
+customFeedback = customFeedback.filter(x => x && ["assess", "generate", "optimize"].includes(x.action)
+  && ["spec", "prompt", "answer"].every(k => typeof x[k] === "string"));
+let customAssistantBusy = false;
+
+function saveCustomFeedback() {
+  // Keep the latest assessment even after several Prompt revisions.
+  const assessment = [...customFeedback].reverse().find(x => x.action === "assess");
+  const recent = customFeedback.slice(-5);
+  customFeedback = assessment && !recent.includes(assessment) ? [assessment, ...recent] : recent;
+  localStorage.setItem(CUSTOM_TASK_FEEDBACK_KEY, JSON.stringify(customFeedback));
+}
+
+function customIterationPrompt(spec, editorPrompt) {
+  const last = [...customFeedback].reverse().find(x => x.action !== "assess" && x.spec === spec);
+  // Continue from the newest candidate unless the user has manually edited the input.
+  return last && (editorPrompt === last.prompt || editorPrompt === last.answer)
+    ? last.answer : editorPrompt;
+}
+
+function clearCustomFeedback() {
+  if (customAssistantBusy) return;
+  customFeedback = [];
+  state.customTask.optimizedPrompt = "";
+  localStorage.removeItem(CUSTOM_TASK_FEEDBACK_KEY);
+  $("#custom-assistant-result").replaceChildren();
+  $("#custom-assistant-status").textContent = "已开始新的优化流程；此前反馈已清除";
+}
 
 function setCustomTaskSaveStatus(text, mode = "") {
   const node = $("#custom-save-status");
@@ -50,6 +81,24 @@ function renderCustomTaskResponse() {
   content.scrollTop = 0;
 }
 
+function customTraceVerdict(event) {
+  if (event.ok !== undefined) {
+    const value = String(event.ok).toLowerCase();
+    if (["1", "true", "pass", "ok"].includes(value)) return "pass";
+    if (["0", "false", "fail"].includes(value)) return "fail";
+    return "neutral";
+  }
+  if (event.expected_valid !== undefined && event.out_valid !== undefined) {
+    if (String(event.out_valid) !== String(event.expected_valid)) return "fail";
+    if (String(event.expected_valid) === "1" && event.expected_match !== undefined
+        && String(event.match) !== String(event.expected_match)) return "fail";
+    return "pass";
+  }
+  const pairs = Object.keys(event).filter(k => k.startsWith("expected_") && event[k.slice(9)] !== undefined);
+  if (pairs.length) return pairs.every(k => String(event[k]) === String(event[k.slice(9)])) ? "pass" : "fail";
+  return "neutral";
+}
+
 function renderCustomTaskTrace(trace = []) {
   const wrap = $("#custom-trace-wrap");
   if (!wrap) return;
@@ -74,17 +123,19 @@ function renderCustomTaskTrace(trace = []) {
     const cycle = document.createElement("td");
     cycle.textContent = event.cycle ?? "—";
     const test = document.createElement("td");
-    test.textContent = event.test || "—";
+    test.textContent = event.test || event.case || "—";
     const eventName = document.createElement("td");
     eventName.textContent = event.event || "—";
     const result = document.createElement("td");
     const badge = document.createElement("span");
-    const ok = String(event.ok) === "1";
-    badge.className = `event-result ${ok ? "pass" : "fail"}`;
-    badge.textContent = ok ? "OK" : "FAIL";
+    const verdict = customTraceVerdict(event);
+    badge.className = "event-result " + verdict;
+    badge.textContent = verdict === "pass" ? "OK" : verdict === "fail" ? "FAIL" : "TRACE";
     result.append(badge);
     const detail = document.createElement("td");
-    detail.textContent = event.detail || "—";
+    detail.textContent = event.detail || Object.entries(event)
+      .filter(([key]) => !["cycle", "test", "case", "event", "ok", "detail"].includes(key))
+      .map(([key, value]) => key + "=" + value).join(" · ") || "—";
     row.append(cycle, test, eventName, result, detail);
     tbody.append(row);
   });
@@ -107,6 +158,8 @@ function renderCustomTaskReport(report = {}) {
   $("#custom-tb-stdout").textContent = [report.stdout, report.stderr].filter(Boolean).join("\n") || "—";
   renderCustomTaskTrace(report.trace || []);
   const metrics = report.metrics || {};
+  const powerCaption = $("#custom-metric-power")?.parentElement.querySelector("small");
+  if (powerCaption) powerCaption.textContent = metrics.power_status === "ok" ? "OpenSTA · VCD activity" : "Awaiting activity evaluation";
   if (metrics.area !== undefined) {
     $("#custom-metric-area").textContent = Number(metrics.area).toFixed(3);
     $("#custom-metric-unit").textContent = metrics.area_unit || "library area units";
@@ -129,6 +182,19 @@ function renderCustomTaskReport(report = {}) {
 }
 
 function renderCustomTaskRun(run) {
+  const moduleName = run.metadata?.rtl_top_module || (run.rtl || "").match(/\bmodule\s+([A-Za-z_]\w*)/)?.[1];
+  $("#custom-task-title").textContent = moduleName ? "自定义 RTL · " + moduleName : "自定义 RTL 任务";
+  const savedDraft = customVerificationDrafts[run.run_id];
+  if (savedDraft) {
+    restoreCustomVerification(savedDraft);
+  } else if (savedDraft === null) {
+    resetCustomVerification();
+  } else if (run.metadata?.verification) {
+    restoreCustomVerification(run.metadata.verification);
+  } else {
+    resetCustomVerification();
+  }
+  renderGenerationTokens("custom-task", run.metadata?.usage);
   state.customTask.lastRun = run;
   const report = run.report || {};
   $("#custom-run-id-label").textContent = run.run_id;
@@ -139,11 +205,11 @@ function renderCustomTaskRun(run) {
       const badge = $("#custom-tb-badge");
       badge.textContent = "NO RUN";
       badge.className = "result-badge neutral";
-      $("#custom-tb-summary").textContent = "Metrics evaluated; fixed AES-128 testbench not yet run. Click Run TB.";
+      $("#custom-tb-summary").textContent = "Metrics evaluated; selected testbench not yet run. Click Run TB.";
       $("#custom-tb-stdout").textContent = "—";
       const trace = $("#custom-trace-wrap");
       trace.className = "trace-wrap empty-copy";
-      trace.textContent = "AES-128 testbench not started.";
+      trace.textContent = "Selected testbench not started.";
       setCustomTaskStatus(`Metrics evaluated; TB pending: ${run.run_id}`);
     } else {
       markCustomTaskRunPending();
@@ -194,15 +260,15 @@ async function loadCustomTaskState() {
     state.customTask.task = payload.task;
     state.customTask.prompt = payload.prompt || "";
     state.customTask.spec = payload.task.spec || "";
-    $("#custom-task-title").textContent = payload.task.title;
+    $("#custom-task-title").textContent = payload.task.title || "AES-128 加密核";
     $("#custom-prompt-file").textContent = payload.task.prompt_file;
-    const draft = localStorage.getItem(CUSTOM_TASK_DRAFT_KEY);
-    const specDraft = localStorage.getItem(CUSTOM_TASK_SPEC_DRAFT_KEY);
-    $("#custom-prompt-editor").value = draft ?? "";
-    $("#custom-spec-editor").value = specDraft ?? state.customTask.spec;
-    $("#custom-spec-editor").classList.toggle("is-default-spec", specDraft === null);
-    setCustomTaskSpecSaveStatus(specDraft === null ? "Loaded AES-128 starting Spec" : "Recovered browser draft", specDraft === null ? "saved" : "");
-    setCustomTaskSaveStatus(draft === null ? "Prompt starts empty" : "Recovered browser draft", draft === null ? "saved" : "");
+    // New page sessions start from the immutable AES Spec, never a prior run.
+    $("#custom-prompt-editor").value = "";
+    $("#custom-spec-editor").value = state.customTask.spec;
+    $("#custom-spec-editor").classList.add("is-default-spec");
+    resetCustomVerification();
+    setCustomTaskSpecSaveStatus("AES-128 默认 Spec", "saved");
+    setCustomTaskSaveStatus("Prompt starts empty", "saved");
     renderCustomTaskRuns(payload.runs || []);
   } catch (error) {
     showToast(`Unable to load custom task: ${error.message}`, "error");
@@ -227,8 +293,8 @@ async function openCustomTaskRun(runId) {
     if (run.spec) {
       $("#custom-spec-editor").value = run.spec;
       state.customTask.spec = run.spec;
-      localStorage.setItem(CUSTOM_TASK_SPEC_DRAFT_KEY, run.spec);
-      setCustomTaskSpecSaveStatus("Loaded from run snapshot", "saved");
+      // Opening a historical run must not replace the new-task draft.
+      setCustomTaskSpecSaveStatus("历史记录 Spec（非默认任务）", "saved");
     }
     if (run.prompt) {
       $("#custom-prompt-editor").value = run.prompt;
@@ -311,6 +377,7 @@ async function generateCustomTask() {
   updateCustomTaskActions();
   clearTimeout(state.customTask.saveTimer);
   beginStreamDisplay("custom-task");
+  renderGenerationTokens("custom-task", null, "", true);
   $("#custom-run-id-label").textContent = "Generating…";
   const startedAt = Date.now();
   const timer = setInterval(() => {
@@ -326,6 +393,7 @@ async function generateCustomTask() {
     await streamApi("/api/custom-task/stream", {
       content,
       spec,
+      verification: customVerification(),
       temperature: Number($("#custom-temperature").value),
       max_tokens: Number($("#custom-max-tokens").value),
       thinking: $("#custom-thinking").checked,
@@ -335,8 +403,10 @@ async function generateCustomTask() {
         $("#custom-run-id-label").textContent = event.run_id;
       } else if (event.type === "reasoning") {
         appendStreamDelta("reasoning", event.text);
+        renderGenerationTokens("custom-task", null, state.streaming.reasoning + state.streaming.answer, true);
       } else if (event.type === "answer") {
         appendStreamDelta("answer", event.text);
+        renderGenerationTokens("custom-task", null, state.streaming.reasoning + state.streaming.answer, true);
       } else if (event.type === "done") {
         generated = event.run;
       } else if (event.type === "error") {
@@ -350,6 +420,7 @@ async function generateCustomTask() {
     await loadCustomTaskRuns();
   } catch (error) {
     endStreamDisplay();
+    renderGenerationTokens("custom-task");
     setCustomTaskStatus(error.message, "error");
     showToast(error.message, "error");
     if (state.customTask.lastRun) {
@@ -387,15 +458,26 @@ function renderCustomTaskAssistant(payload, action) {
   result.replaceChildren();
   result.classList.remove("hidden");
   const title = document.createElement("h3");
-  title.textContent = payload.title || (action === "assess" ? "Spec 评估" : action === "generate" ? "根据 Spec 生成的 Prompt" : "优化后的 Prompt");
+  title.textContent = payload.title || (action === "assess" ? "Prompt 评估" : action === "generate" ? "根据 Spec 生成的 Prompt" : "优化后的 Prompt");
   const meta = document.createElement("p");
   meta.className = "muted";
   const usage = payload.usage || {};
-  meta.textContent = "API usage: " + (usage.total_tokens ?? "—") + " tokens · " + (payload.duration_ms ?? "—") + " ms";
+  meta.textContent = "已引用 " + (payload.feedback_count ?? 0) + " 轮反馈 · API usage: " + (usage.total_tokens ?? "—") + " tokens · " + (payload.duration_ms ?? "—") + " ms";
   const body = document.createElement("pre");
   body.className = "assistant-result-body";
   body.textContent = payload.answer || "";
   result.append(title, meta, body);
+  const assessment = [...customFeedback].reverse().find(x => x.action === "assess");
+  if (assessment && action !== "assess") {
+    const details = document.createElement("details");
+    const summary = document.createElement("summary");
+    summary.textContent = "本轮引用的 Prompt 评估与修复建议";
+    const evidence = document.createElement("pre");
+    evidence.className = "assistant-result-body";
+    evidence.textContent = assessment.answer;
+    details.append(summary, evidence);
+    result.append(details);
+  }
   if (action !== "assess") {
     state.customTask.optimizedPrompt = payload.answer || "";
     const useButton = document.createElement("button");
@@ -415,32 +497,51 @@ async function runCustomTaskAssistant(action) {
   const button = action === "optimize" ? $("#custom-optimize-prompt") : action === "generate" ? $("#custom-generate-prompt") : $("#custom-assess-spec");
   const status = $("#custom-assistant-status");
   const spec = $("#custom-spec-editor").value;
-  const prompt = $("#custom-prompt-editor").value;
+  const editorBefore = $("#custom-prompt-editor").value;
+  const prompt = customIterationPrompt(spec, editorBefore);
+  if (customAssistantBusy) return;
   if (spec.trim().length < 80) {
     showToast("Spec must contain at least 80 characters", "warning");
     $("#custom-spec-editor").focus();
     return;
   }
-  if (action === "optimize" && prompt.trim().length < 20) {
+  if (action !== "generate" && prompt.trim().length < 20) {
     showToast("Prompt must contain at least 20 characters", "warning");
     $("#custom-prompt-editor").focus();
     return;
   }
-  button.disabled = true;
-  status.textContent = "Calling model…";
+  customAssistantBusy = true;
+  const controls = ["#custom-optimize-prompt", "#custom-generate-prompt", "#custom-assess-spec", "#custom-reset-feedback"];
+  controls.forEach(selector => { const node = $(selector); if (node) node.disabled = true; });
+  status.textContent = "正在结合 固定 Spec、最新 Prompt、历史反馈与 TB/PPA迭代…";
   try {
-    const route = action === "optimize" ? "optimize-prompt" : action === "generate" ? "generate-prompt" : "assess-spec";
+    const route = action === "optimize" ? "optimize-prompt" : action === "generate" ? "generate-prompt" : "assess-prompt";
     const payload = await api("/api/custom-task/" + route, {
       method: "POST",
-      body: JSON.stringify({ spec, prompt }),
+      body: JSON.stringify({ spec, prompt, feedback: customFeedback, run_id: state.customTask.lastRun?.run_id || null }),
     });
+    if (!(payload.answer || "").trim()) throw new Error("模型返回空结果，未更新优化历史");
+    customFeedback.push({ action, spec, prompt, answer: payload.answer, evidence: payload.evidence || null, created_at: new Date().toISOString() });
+    saveCustomFeedback();
     renderCustomTaskAssistant(payload, action);
-    status.textContent = "Complete";
+    if (action !== "assess") {
+      const changed = payload.answer.trim() !== prompt.trim();
+      if ($("#custom-prompt-editor").value === editorBefore) {
+        $("#custom-prompt-editor").value = payload.answer;
+        scheduleCustomTaskSave();
+      }
+      status.textContent = changed
+        ? "Prompt 已更新；本轮引用 " + (payload.feedback_count ?? 0) + " 轮反馈（含 Prompt 评估）。"
+        : "模型返回与输入一致；本轮已发送反馈，尚未产生有效修改。请补充待确认需求后重新评估。";
+    } else {
+      status.textContent = "Prompt 评估已保存；后续生成与优化将引用此评估。";
+    }
   } catch (error) {
     status.textContent = error.message;
     showToast(error.message, "error");
   } finally {
-    button.disabled = false;
+    customAssistantBusy = false;
+    controls.forEach(selector => { const node = $(selector); if (node) node.disabled = false; });
   }
 }
 
@@ -469,7 +570,7 @@ async function verifyCustomTaskMode(mode) {
   }
   state.verifyingCustomTask = true;
   updateCustomTaskActions();
-  const label = mode === "tb" ? "AES-128 testbench" : "Area/power metrics";
+  const label = mode === "tb" ? "selected testbench" : "Area/power metrics";
   const startedAt = Date.now();
   const timer = setInterval(() => {
     setCustomTaskStatus(`Running ${label}… ${formatDuration(Date.now() - startedAt)}`, "running");
@@ -478,7 +579,7 @@ async function verifyCustomTaskMode(mode) {
   try {
     const run = await api("/api/verify", {
       method: "POST",
-      body: JSON.stringify({ task_id: taskId, run_id: state.customTask.lastRun.run_id, mode }),
+      body: JSON.stringify({ task_id: taskId, run_id: state.customTask.lastRun.run_id, mode, verification: customVerification() }),
     });
     renderCustomTaskRun(run);
     await loadCustomTaskRuns();
@@ -500,4 +601,90 @@ async function runCustomTaskTB() {
 async function runCustomTaskMetric() {
   await verifyCustomTaskMode("metrics");
 }
+
+
+window.addEventListener("DOMContentLoaded", () => {
+  $("#custom-reset-feedback")?.addEventListener("click", clearCustomFeedback);
+});
+
+let customTB = {tb:"", power_tb:""};
+let customVerificationDrafts = {};
+try { customVerificationDrafts = JSON.parse(localStorage.getItem("custom-verification-drafts-v1") || "{}"); } catch {}
+function saveVerificationDraft() {
+  const runId = state.customTask.lastRun?.run_id;
+  if (!runId) return;
+  if (!$("#custom-use-tb").checked) customVerificationDrafts[runId] = null;
+  else if (customTB.tb && customTB.power_tb) customVerificationDrafts[runId] = customVerification();
+  else return;
+  localStorage.setItem("custom-verification-drafts-v1", JSON.stringify(customVerificationDrafts));
+}
+
+const customTBFields = {tb_top:"功能 TB 顶层",power_top:"功耗 TB 顶层",rtl_top:"RTL 顶层",vcd_scope:"VCD DUT 层级",clock_port:"时钟端口",clock_period_ns:"时钟周期 (ns)"};
+function resetCustomVerification() {
+  customTB = {tb:"", power_tb:""};
+  $("#custom-use-tb").checked = false;
+  Object.keys(customTBFields).forEach(k => {
+    $("#custom-tb-"+k).value = k === "clock_port" ? "clk" : k === "clock_period_ns" ? "10" : "";
+  });
+  $("#custom-upload-tb").value = "";
+  $("#custom-upload-power").value = "";
+  $("#custom-tb-notice").textContent = "当前记录使用默认 AES-128 功能 TB 与功耗 TB";
+}
+
+function restoreCustomVerification(config) {
+  customTB = {tb:config.tb, power_tb:config.power_tb};
+  $("#custom-use-tb").checked = true;
+  Object.keys(customTBFields).forEach(k => { $("#custom-tb-"+k).value = config[k]; });
+  $("#custom-tb-notice").textContent = "已恢复此运行的 TB 快照与配置（自定义 TB，不是教师验收认证）";
+}
+function customVerification() {
+  if (!$("#custom-use-tb").checked) return null;
+  if (!customTB.tb || !customTB.power_tb) throw new Error("请上传功能 TB 和功耗 TB");
+  const config = {...customTB};
+  Object.keys(customTBFields).forEach(k => { config[k] = $("#custom-tb-"+k).value.trim(); });
+  config.clock_period_ns = Number(config.clock_period_ns);
+  return config;
+}
+window.addEventListener("DOMContentLoaded", () => {
+  const wrap = $("#custom-tb-config");
+  $("#custom-use-tb").addEventListener("change", saveVerificationDraft);
+  wrap.addEventListener("change", saveVerificationDraft);
+  for (const [key,label] of Object.entries(customTBFields)) {
+    const row = document.createElement("label");
+    row.className = "verification-field";
+    row.textContent = label + " ";
+    const input = document.createElement("input");
+    input.id = "custom-tb-" + key;
+    input.type = key === "clock_period_ns" ? "number" : "text";
+    if (input.type === "number") { input.min = "0.001"; input.step = "any"; }
+    input.spellcheck = false;
+    input.value = key === "clock_port" ? "clk" : key === "clock_period_ns" ? "10" : "";
+    row.append(input); wrap.append(row);
+  }
+  for (const [id,key,top] of [["custom-upload-tb","tb","tb_top"],["custom-upload-power","power_tb","power_top"]]) {
+    $("#"+id).addEventListener("change", async event => {
+      try {
+        const file = event.target.files[0]; if (!file) return;
+        if (file.size > 500000) throw new Error("TB 文件超过 500KB");
+        const text = await file.text(); customTB[key] = text;
+        const clean = text.replace(/\/\*[\s\S]*?\*\//g,"").replace(/\/\/[^\n]*/g,"");
+        const module = clean.match(/\bmodule\s+(\w+)/);
+        if (module) $("#custom-tb-"+top).value = module[1];
+        const dut = clean.match(/\b(\w+)\s+(\w+)\s*\(\s*(?:\.|\*)/);
+        if (dut) {
+          $("#custom-tb-rtl_top").value = dut[1];
+          if (key === "power_tb" && module) $("#custom-tb-vcd_scope").value = module[1]+"/"+dut[2];
+        }
+        const delay = clean.match(/always\s*#\s*([\d.]+)\s+(\w+)\s*=/);
+        if (delay) {
+          $("#custom-tb-clock_port").value = delay[2];
+          $("#custom-tb-clock_period_ns").value = Number(delay[1])*2;
+        }
+        $("#custom-use-tb").checked = true;
+        saveVerificationDraft();
+        $("#custom-tb-notice").textContent = "已载入 "+file.name+"；自动识别按 ns 时基，请检查顶层、层级与周期。";
+      } catch (error) { showToast(error.message,"error"); }
+    });
+  }
+});
 

@@ -78,8 +78,7 @@ class PlannerAgent(SubAgent):
             "请只返回约定的 JSON 对象。"
         )
         event = self.runtime.begin_event("planner", self.node_type, self.title, prompt)
-        planner_options = ({"temperature": 0.0, "thinking": False}
-                           if is_advanced_rv32i5_tier(project_id) else None)
+        planner_options = None
         result = self.runtime.call_model(event, prompt, PLANNER_SYSTEM_PROMPT,
                                          model_options=planner_options, json_mode=True)
         plan = validate_plan(

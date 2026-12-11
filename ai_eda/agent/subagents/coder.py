@@ -143,7 +143,7 @@ class CoderAgent(SubAgent):
     # RTL 生成同样属于工具型输出。L1/L2 的 Plan+Spec 很长，思考模式可能把
     # 60k 输出预算全部消耗在 reasoning 上，导致没有 RTL 文本。默认关闭思考，
     # 把预算留给完整的 SystemVerilog 文件。
-    MODEL_OPTIONS = {"thinking": False}
+    MODEL_OPTIONS = {}
 
     def run(
         self,
@@ -329,9 +329,6 @@ class CoderAgent(SubAgent):
                 "coder", self.node_type, f"{self.title} · {module['name']}", prompt
             )
             module_options = dict(self.MODEL_OPTIONS)
-            if project_id == "rv32i5_cache":
-                module_options["temperature"] = 0.0
-                module_options["thinking"] = False
             if module.get("name") in {"icache", "dcache"}:
                 # Cache RTL is large; honor the configured 60k run budget.
                 module_options["max_tokens"] = min(int(self.runtime.options.get("max_tokens", 60000)), 60000)
@@ -436,8 +433,6 @@ class CoderAgent(SubAgent):
                     audit_options = dict(self.MODEL_OPTIONS)
                     if audit_label == "L1":
                         audit_options["max_tokens"] = min(int(self.runtime.options.get("max_tokens", 60000)), 12000)
-                        audit_options["temperature"] = 0.0
-                        audit_options["thinking"] = False
                         audit_result = self.runtime.call_model(
                             audit_event, review_prompt, audit_system, model_options=audit_options, json_mode=True
                         )
@@ -702,8 +697,6 @@ class CoderAgent(SubAgent):
                 compile_options = dict(self.MODEL_OPTIONS)
                 compile_options.update({
                     "max_tokens": min(int(self.runtime.options.get("max_tokens", 60000)), 10000),
-                    "temperature": 0.0,
-                    "thinking": False,
                 })
                 compile_result = self.runtime.call_model(
                     compile_event, compile_prompt, L1_AUDIT_SYSTEM,

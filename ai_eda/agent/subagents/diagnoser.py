@@ -96,7 +96,7 @@ class RepairDiagnoserAgent(SubAgent):
     name = "diagnoser"
     title = "05 · Repair Diagnoser"
     node_type = "diagnoser"
-    MODEL_OPTIONS = {"thinking": False}
+    MODEL_OPTIONS = {}
 
     def run(self, tester_handoff: Path, attempt: int) -> Path:
         incoming = self.runtime.read_handoff(tester_handoff)["payload"]

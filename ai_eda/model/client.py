@@ -82,7 +82,7 @@ class ModelClient:
         options = {"max_completion_tokens": self.max_tokens, "stream": stream}
         model = self.model_name.lower()
         is_reasoning_model = model.startswith(("gpt-5", "o1", "o3", "o4")) or "codex" in model
-        if self.thinking:
+        if self.thinking and is_reasoning_model:
             effort = self.reasoning_effort
             options["reasoning_effort"] = "xhigh" if effort == "max" else effort
         elif not is_reasoning_model:

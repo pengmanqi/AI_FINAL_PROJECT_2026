@@ -1,108 +1,115 @@
-你是一名 RTL 设计工程师。请生成一个**单文件、单 module** 的 SystemVerilog 实现，完成 AES-128 加密（FIPS-197），并严格满足下述接口、字节序、握手/复位时序、功能定义、可综合性约束与面积/功耗优化要求。只输出 `aes128` 模块源码（可含模块内部 `function`/`task`/`generate`/多个 `always` 块），不要输出测试代码、脚本或外部文件。
+# RTL 生成 Prompt：`seq1011` 重叠序列检测器（ready-valid 流式，单 module，同步复位）
 
-## 1. 模块接口（必须完全一致，不得改名/改位宽/改方向）
+## 0. 交付物与输出格式
+
+请生成**一个** SystemVerilog 源文件，其中只包含**一个** `module seq1011`，实现允许重叠的 `1011` 序列检测器。
+
+**禁止**：例化任何其他模块（含自身）、`include`、`$readmemh`、外部文件、IP、DPI、class、interface、动态数组、assertion、`initial` 块。
+
+**输出格式**：仅输出一个 ```systemverilog 代码块，其中包含完整可综合的 `seq1011` 模块；不要输出分析、解释、测试平台、多个候选实现或其他代码块。可在代码中用简短注释标注关键设计决策（状态编码、输出寄存策略、复位处理）。
+
+## 1. 接口契约（必须逐字一致，不得改名/改位宽/改方向，不得增加端口）
 
 ```systemverilog
-module aes128 (
-    input  logic         clk,
-    input  logic         rst_n,
-    input  logic         start,
-    input  logic [127:0] key,
-    input  logic [127:0] plaintext,
-    output logic         ready,
-    output logic         done,
-    output logic [127:0] ciphertext
+module seq1011 (
+    input  logic clk,
+    input  logic rst_n,
+    input  logic in_valid,
+    output logic in_ready,
+    input  logic in_bit,
+    output logic out_valid,
+    input  logic out_ready,
+    output logic match
 );
 ```
 
-- 只允许这一个 module；不得例化任何其他模块（包括自身），不得使用 `include`、`$readmemh`、外部文件、IP 或 DPI。
-- 允许使用 `function`、`task`、`generate`、多个 `always` 块；函数之间可互相调用。
-- 目标工具链：功能仿真 `iverilog -g2012`；综合/面积/功耗使用 Yosys 0.70 映射到课程 `gscl45nm` 标准单元库。请使用其支持的 Verilog-2005/有限 SystemVerilog 子集：`logic`、`always_ff`、`always_comb`、`typedef enum`、`localparam`、`function` 均可用。
-- **Yosys 前端限制**：函数内部不要使用 SystemVerilog 的 `return`；请在函数体内以 Verilog-2005 风格给函数名赋值。避免动态数组、class、interface、assertion、`$readmemh` 等综合不支持的写法。
+**端口驱动强制要求**：`in_ready`、`out_valid`、`match` 三个输出端口必须被明确驱动（不得只有内部寄存器而没有连接到输出端口）。生成后逐项确认这三个端口在模块内均有赋值来源。
 
-## 2. 数据表示与 AES 字节序（必须严格实现）
+## 2. 功能定义（允许重叠的 `1011` 检测）
 
-- `key`、`plaintext`、`ciphertext` 均为 128-bit FIPS-197 向量：最左侧（最高有效）字节是 byte 0，对应位 `[127:120]`；byte 1 对应 `[119:112]`，依次到 byte 15 对应 `[7:0]`。
-- AES 状态矩阵采用 FIPS-197 列优先排列：`state[r][c] = byte[4*c + r]`，`r,c = 0..3`。例如 `plaintext = 00112233445566778899aabbccddeeff` 表示 `state[0][0]=8'h00`、`state[1][0]=8'h11`、`state[2][0]=8'h22`、`state[3][0]=8'h33`、`state[0][1]=8'h44`，依此类推。
-- 输出 `ciphertext[127:120]` 必须是加密结果的 byte 0，输出顺序与输入约定相同，不需要额外交换字节。
-- 密钥字按大端解释：`w0 = key[127:96] = 00010203`，`w1 = key[95:64] = 04050607`，`w2 = key[63:32] = 08090a0b`，`w3 = key[31:0] = 0c0d0e0f`。
+- 仅在 `in_valid && in_ready` 的 `clk` 上升沿接收一个串行输入 bit（记为“已接收 bit”）。
+- 若刚接收的 bit 使**最近四个已接收 bit** 恰为 `1011`（按接收时间先后，最旧→最新），则该 bit 对应的 `match` 为 1；否则为 0。
+- **重叠**：检测到 `1011` 后，其末尾的 `1` 可作为下一次匹配的起始位继续参与匹配（例如输入 `1011011` 对应输出 `0001001`）。
+- 每笔已接收输入**恰好产生一笔输出**，不丢失、不重复、不重排。
+- 实现必须对任意输入序列通用，**不得对测试向量硬编码**。
 
-## 3. 握手与复位时序（必须严格满足）
+**参考行为（必须满足）**：输入序列 `1011011`（7 个 bit）对应输出 `0001001`（7 个 bit，逐 bit 对齐）。
 
-1. **复位**：`rst_n` 是同步低有效复位，只在 `clk` 上升沿生效。`rst_n` 在两个上升沿之间变化时，寄存器输出必须保持原值；在上升沿采样到 `rst_n=0` 时，`done` 在该沿清 0、内部状态清空。复位后（复位释放后的第一个上升沿）模块处于空闲：`ready=1`、`done=0`。复位期间 `start` 被忽略；`ciphertext` 在非 `done` 周期不要求有效。
-2. **接收**：`ready=1` 表示空闲。`start && ready` 在 `clk` 上升沿成立时，模块在该沿采样 `key` 与 `plaintext` 并开始一次加密；从该沿的下一拍起 `ready` 必须为 0，忙碌期间必须忽略新的 `start`。
-3. **完成**：加密完成后 `done` 必须拉高**恰好一个时钟周期**，且该周期 `ciphertext` 有效、`ready=0`。`done` 之后的下一个上升沿起，`done=0` 且 `ready=1`，并在该拍能够立刻接受下一次 `start`（支持背靠背加密，不要求额外气泡）。
-4. **输出保持**：`done=1` 周期内 `ciphertext` 必须稳定；`done=0` 时 `ciphertext` 可以为任意值，固定 TB 只在 `done` 周期采样。
-5. **延迟上限**：从接收 `start` 的时钟沿（不含该沿）到 `done` 为高的时钟沿（含该沿），最多 200 个时钟周期。固定 TB 在 `start` 之后最多等待 200 个时钟沿。
-6. **反压/流控**：本题只有一个输出握手（`done`），没有 `out_ready`。模块内部可按任意方案暂停计算；但单次加密必须在 200 周期内完成。
-7. `clk` 按 10 ns 周期（100 MHz）驱动；本题不涉及跨时钟域。
+## 3. 握手与复位时序（必须严格满足，最高优先级）
 
-## 4. 功能定义（标准 AES-128 加密，FIPS-197）
+1. **输入握手**：`in_valid && in_ready` 在 `clk` 上升沿成立时，该沿接收 `in_bit`。`in_ready` 表示模块可接收新 bit。
+2. **输出握手**：`out_valid && out_ready` 的 `clk` 上升沿完成一次输出传输。
+3. **输出保持**：`out_valid=1 && out_ready=0` 时，`out_valid` 与 `match` 必须保持稳定（不得改变、不得撤销），直到被 `out_ready` 接收。
+4. **延迟上限（关键回归约束，历史失败点）**：无反压时，输入于上升沿 `N` 被接收，其结果必须在 `N+1` 沿之后以 `out_valid=1` 可见（即从接收沿到对应 `out_valid` 可见沿，最多 1 个时钟周期）。**明确禁止组合直通**：接收沿 `N` 之后、`N+1` 沿到来之前，`out_valid` 必须保持为 0；`out_valid` 只能在 `N+1` 沿之后才置 1。历史运行出现 `one_cycle_latency_no_early_output` 与 `match_latency_0` 失败（`expected out_valid=0, got 1`），说明存在组合直通或提前置位，必须由寄存器驱动 `out_valid`/`match`，且 `out_valid` 的置位只发生在接收沿之后的下一拍。无反压时允许每周期接收和输出一笔（满吞吐）。
+5. **复位**：`rst_n` 是**同步低有效复位**，只在 `clk` 上升沿生效。`rst_n` 在两个上升沿之间变化时，寄存器输出必须保持原值（历史 `synchronous_reset_midcycle` 失败：`output changed before reset clock edge`，说明存在异步复位或组合复位路径，必须消除）；在上升沿采样到 `rst_n=0` 时，清空检测历史与所有在途输出，并令 `out_valid=0`。
+6. **时序块只能以 `posedge clk` 作为敏感事件**，禁止 `posedge clk or negedge rst_n` 等异步复位写法；复位判断必须写在 `always @(posedge clk)` 块内部，作为 `if (!rst_n)` 分支。
 
-- **初始轮**：`state = plaintext XOR {w0,w1,w2,w3}`。
-- **第 1–9 轮**：`SubBytes → ShiftRows → MixColumns → AddRoundKey`，第 r 轮使用轮密钥 `w[4r..4r+3]`。
-- **第 10 轮**：`SubBytes → ShiftRows → AddRoundKey`（不做 MixColumns）。
-- **SubBytes**：对每个字节查标准 AES S-box。下表是**正确性基准**（行是字节高 4 位、列是低 4 位）；采用查表实现时必须逐字节照抄；若用组合逻辑/GF 反演做面积优化，必须保证每个输入对应的输出都与下表完全一致：
+## 4. 关键设计约束（可检查判据）
 
-```text
-     0 1 2 3 4 5 6 7 8 9 a b c d e f
-0x00   63 7c 77 7b f2 6b 6f c5 30 01 67 2b fe d7 ab 76
-0x10   ca 82 c9 7d fa 59 47 f0 ad d4 a2 af 9c a4 72 c0
-0x20   b7 fd 93 26 36 3f f7 cc 34 a5 e5 f1 71 d8 31 15
-0x30   04 c7 23 c3 18 96 05 9a 07 12 80 e2 eb 27 b2 75
-0x40   09 83 2c 1a 1b 6e 5a a0 52 3b d6 b3 29 e3 2f 84
-0x50   53 d1 00 ed 20 fc b1 5b 6a cb be 39 4a 4c 58 cf
-0x60   d0 ef aa fb 43 4d 33 85 45 f9 02 7f 50 3c 9f a8
-0x70   51 a3 40 8f 92 9d 38 f5 bc b6 da 21 10 ff f3 d2
-0x80   cd 0c 13 ec 5f 97 44 17 c4 a7 7e 3d 64 5d 19 73
-0x90   60 81 4f dc 22 2a 90 88 46 ee b8 14 de 5e 0b db
-0xa0   e0 32 3a 0a 49 06 24 5c c2 d3 ac 62 91 95 e4 79
-0xb0   e7 c8 37 6d 8d d5 4e a9 6c 56 f4 ea 65 7a ae 08
-0xc0   ba 78 25 2e 1c a6 b4 c6 e8 dd 74 1f 4b bd 8b 8a
-0xd0   70 3e b5 66 48 03 f6 0e 61 35 57 b9 86 c1 1d 9e
-0xe0   e1 f8 98 11 69 d9 8e 94 9b 1e 87 e9 ce 55 28 df
-0xf0   8c a1 89 0d bf e6 42 68 41 99 2d 0f b0 54 bb 16
-```
+- **状态机**：使用 Moore/Mealy 均可，但必须满足第 3 节延迟上限（无反压时每周期一笔）。推荐用 4 状态（匹配前缀长度 0/1/2/3）或等价移位寄存器实现；状态转移必须正确处理重叠（`1011` 匹配后回到“已匹配 `1`”的前缀状态，而非回到初始态）。
+- **输出寄存（关键回归约束）**：`out_valid` 与 `match` 必须由寄存器驱动（不得组合直通），以满足“`out_valid=1 && out_ready=0` 时保持稳定”以及“接收沿后一拍才可见”的要求。历史 `backpressure_hold` 失败（`out_valid or match changed while out_ready=0`）说明输出未寄存或反压时被覆盖，必须由寄存器保持。
+- **反压处理**：当 `out_valid=1 && out_ready=0` 时，`in_ready` 必须为 0（不得接收新 bit 覆盖未取走的输出），保证不丢失输出。当 `out_valid=0` 或 `out_ready=1` 时，`in_ready` 可为 1（满吞吐）。
+- **复位后首拍**：复位释放后的第一个上升沿，`out_valid=0`、`in_ready=1`（可立即接收）。
+- **组合逻辑完整赋值**，避免 latch；时序寄存器只用非阻塞赋值。
+- **禁止**：为降低面积/功耗而删减功能、改变时钟条件、跳过任何功能测试、违反延迟上限或改变握手协议。
 
-- **ShiftRows**：`state'[r][c] = state[r][(c + r) mod 4]`（第 r 行循环左移 r 字节）。
-- **MixColumns**：对每一列左乘固定矩阵 `[[2,3,1,1],[1,2,3,1],[1,1,2,3],[3,1,1,2]]`，其中乘 2 使用 GF(2⁸) 的 `xtime`（多项式 `x^8+x^4+x^3+x+1`，即 `0x11b`）。
-- **密钥扩展**：按 FIPS-197 生成 `w[0..43]`。`w[i] = w[i-4] XOR temp`；当 `i % 4 == 0` 时 `temp = SubWord(RotWord(w[i-1])) XOR Rcon[i/4]`，`Rcon[1..10] = 01,02,04,08,10,20,40,80,1b,36`；其余情况 `temp = w[i-1]`。
-- 只做加密，不做解密。
-- 实现必须对任意符合接口的输入通用，不能对测试向量硬编码。
+## 5. 可综合性与工具约束
 
-**吞吐可行性提示**：16 字节 × 10 轮 = 160 次数据 SubBytes，加上密钥扩展每轮 4 字节共 40 次，一共约 200 次 S-box 计算。要在 200 周期内完成，至少需要 2 个 S-box 实例（再考虑列更新与握手开销，通常 4 个或按列并行更稳妥）；只用一个 S-box 顺序处理一定超时。追求低面积时请同时检查这条时间下限。
+- 功能 TB 使用 `iverilog -g2012` 编译，生成的 RTL 必须能直接被 iverilog 编译通过。
+- 面积/功耗 metric 使用 Yosys 映射到课程标准单元库。请使用其支持的 Verilog-2005/有限 SystemVerilog 子集：`logic`、`always_ff`、`always_comb`、`typedef enum`、`localparam`、`function` 均可用。
+- **Yosys 前端语法兼容性（关键回归约束）**：历史运行出现 `ERROR: syntax error, unexpected TOK_LOGIC`，说明 Yosys 前端在**函数返回类型/函数参数/局部变量声明**等位置对 `logic` 关键字支持不完整。为规避该问题，请遵守以下硬性规则：
+  - **`function` 的返回类型与参数类型一律使用 `reg` / `input reg` / `output reg` 或显式位宽 `[7:0]` 等 Verilog-2005 写法，禁止在 `function` 声明内部使用 `logic` 关键字**。
+  - **`function` 内部局部变量**使用 `reg` 声明，不使用 `logic`。
+  - 模块端口与模块级信号可以使用 `logic`（Spec 允许），但若综合仍报 `TOK_LOGIC`，请将**全部** `logic` 替换为 `reg`（时序/组合寄存器）或 `wire`（连线），保持功能不变。
+  - 不使用 `always_ff` / `always_comb` 之外的 SystemVerilog 独有语法糖；若 Yosys 报错，退化为 `always @(posedge clk)` / `always @(*)`。
+- **已知 Yosys 前端限制**：**函数内部不要使用 SystemVerilog 的 `return`**，请用 Verilog-2005 风格在函数体内给函数名赋值；避免动态数组、class、interface、assertion、`$readmemh` 等综合不支持的写法。
+- **常量声明**：一律用 `localparam [W-1:0] NAME = ...` 显式定宽无符号（避免 `localparam logic` 触发前端问题）；不使用未定宽常量或有符号隐式转换。
+- 生成后自查：`iverilog -g2012 -Wall` 编译无 signed/width 警告；Yosys 前端解析无 `TOK_LOGIC` 类语法错误。
 
-公开测试向量（固定 TB 还会检查其他标准向量与连续加密）：
+## 6. 面积/功耗实现约束（可测量，不得通过删减功能降低指标）
 
-```text
-# FIPS-197 附录 C.1
-key        = 000102030405060708090a0b0c0d0e0f
-plaintext  = 00112233445566778899aabbccddeeff
-ciphertext = 69c4e0d86a7b0430d8cdb78070b4c55a
+请在内部按顺序完成以下面积优化思维链推导（不要把推导过程输出到最终回答中），并在代码注释中标注最终选择：
 
-# 全零向量
-key        = 00000000000000000000000000000000
-plaintext  = 00000000000000000000000000000000
-ciphertext = 66e94bd4ef8a2c3b884cfa59ca342b2e
+1. **状态编码**：比较 4 状态二进制编码、one-hot 编码、移位寄存器实现；选择面积更小且满足延迟上限的方案。
+2. **输出寄存**：比较 `out_valid`/`match` 独立寄存 vs 与状态合并；选择面积更小的方案，但必须满足第 3 节输出保持要求。
+3. **反压逻辑**：`in_ready` 的生成应尽量复用已有信号，避免冗余比较器。
+4. **寄存器复用与无效翻转**：避免无意义翻转、减少宽多路选择器与冗余计数器；确保复位与空闲状态下没有多余的输出翻转。
 
-# FIPS-197 附录 B 示例
-key        = 2b7e151628aed2a6abf7158809cf4f3c
-plaintext  = 3243f6a8885a308d313198a2e0370734
-ciphertext = 3925841d02dc09fbdc118597196a0b32
-```
+**可检查判据**：
+- `in_ready`、`out_valid`、`match` 由寄存器或明确组合逻辑驱动，不得悬空。
+- 时序块使用 `if (enable) q <= d;` 形式；若使用 `case` 或 `else` 分支允许 `q <= q;` 但须注释说明其综合后等价于保持；**禁止**在空闲分支写 `q <= 0` 造成非预期清零（复位分支除外）。
+- **禁止**：为降低面积而删减功能、改变时钟条件、跳过任何功能测试、违反延迟上限或改变握手协议。
+- 上述为待实测验证的优化方向；是否真正节省面积/功耗须以综合网表与 VCD 实测确认，不得仅凭文本声称已优化。
 
-固定 TB 会检查上述三组向量、其中一组的重复加密、忙时复位和连续两次加密。
+## 7. 验收自检清单（生成代码前请逐项确认）
 
-## 5. 面积与功耗优化要求（在保证功能正确前提下）
+- [ ] 端口与 Spec 完全一致，单一 module，无例化、无 include、无 `$readmemh`。
+- [ ] `in_ready`、`out_valid`、`match` 三个输出端口均被明确驱动。
+- [ ] 输入 `1011011` 对应输出 `0001001`（重叠检测正确）。
+- [ ] 每笔已接收输入恰好产生一笔输出，不丢失、不重复、不重排。
+- [ ] 无反压时，输入于沿 `N` 接收，结果在 `N+1` 沿后以 `out_valid=1` 可见（延迟 ≤ 1 周期）；接收沿 `N` 之后、`N+1` 沿之前 `out_valid` 必须为 0（无组合直通）。
+- [ ] 无反压时每周期可接收和输出一笔（满吞吐）。
+- [ ] `out_valid=1 && out_ready=0` 时 `out_valid` 与 `match` 保持稳定。
+- [ ] 反压期间 `in_ready=0`，不接收新 bit 覆盖未取走的输出。
+- [ ] 同步低有效复位；时序块仅以 `posedge clk` 为敏感事件；复位清空检测历史与在途输出，`out_valid=0`；`rst_n` 在上升沿之间变化时输出不变。
+- [ ] 复位释放后首拍 `in_ready=1`、`out_valid=0`。
+- [ ] 函数内部不使用 `return`，用 Verilog-2005 风格给函数名赋值。
+- [ ] 对任意输入通用，无测试向量硬编码。
+- [ ] 第 6 节可测量约束（状态编码、输出寄存、反压逻辑、寄存器复用）已落实。
+- [ ] `iverilog -g2012 -Wall` 编译无 signed/width 警告；Yosys 综合无 SYNTH FAILED。
 
-请在实现中主动进行面积/功耗优化，并在代码结构上体现以下比较与取舍（不要求输出分析文字，但实现应体现优化结果）：
+## 8. 待确认项（Spec 存在歧义或缺失；以下保守值仅为可执行性选定，非 Spec 新增契约，不得声称已解决）
 
-1. **S-box 实现方式**：比较 256×8 查表、组合逻辑 GF 反演或分段实现；选择面积/功耗更优且保证与上表逐项一致的方案。若用查表，请用 `case`/常量数组等可综合方式实现，避免 `$readmemh`。
-2. **密钥扩展**：比较存储 11 组轮密钥、按轮在线展开或复用寄存器；选择面积更优方案，并确保 200 周期内完成。
-3. **轮函数结构**：比较全展开、单轮迭代或多轮并行；在满足 200 周期上限下优先低面积/低功耗结构。
-4. **MixColumns**：复用 `xtime` 常量乘法、字节级共享加法，减少冗余逻辑。
-5. **寄存器复用与无效翻转**：避免整块状态无意义翻转，减少宽多路选择器与冗余计数器；在 `done=0` 时 `ciphertext` 可为任意值，但不要因此引入额外大面积逻辑。
+1. **复位期间 `in_ready` 的取值**：Spec 规定复位清空检测历史与在途输出并令 `out_valid=0`，但未明确复位采样沿期间 `in_ready` 是否必须为 0。**保守实现值：复位采样沿期间 `in_ready=0`，释放后第一拍 `in_ready=1`**。若固定 TB 在复位释放首拍即检查 `in_ready=1`，需按第 7 节自检项确认。
+2. **复位期间 `match` 的取值**：Spec 未明确复位期间 `match` 是否必须为 0。**保守实现值：复位采样沿 `match=0`**（因 `out_valid=0`，`match` 不参与握手，固定 TB 不应在非 `out_valid` 周期采样 `match`）。
+3. **`in_ready` 在 `out_valid=1 && out_ready=0` 时的精确行为**：Spec 要求“不得丢失、重复或重排输出”，但未明确反压期间是否必须 `in_ready=0`。**保守实现值：反压期间 `in_ready=0`**（单缓冲实现），保证不覆盖未取走的输出。若允许双缓冲（`in_ready=1` 同时保持输出），需 Spec 明确允许在途输出数量 > 1。
+4. **延迟上限的精确边界**：“`N+1` 后以 `out_valid=1` 可见”中“后”是否含 `N+1` 沿本身。**保守实现值：结果在 `N+1` 沿之后（即 `N+2` 沿起）可见**，即从接收沿到 `out_valid` 可见沿最多 1 个周期。若固定 TB 要求 `N+1` 沿即 `out_valid=1`（组合直通），需 Spec 明确。**注：历史 TB 的 `one_cycle_latency_no_early_output` 检查要求接收沿后一拍内 `out_valid` 不得提前置 1，与本保守值一致；但 `match_latency_0` 检查在接收沿当拍即期望 `out_valid=0`，需确认 TB 采样点与“N+1 后可见”的精确对齐。**
 
-## 6. 输出格式
+## 9. 历史失败定向修复约束（本轮必须落实）
 
-只输出一个完整的 SystemVerilog 源文件内容，包含且仅包含 `aes128` module 定义（可含模块内部 `function`/`task`/`generate`/多个 `always` 块）。不要输出测试平台、脚本、说明文字或 Markdown 代码围栏以外的内容。
+以下约束针对历史运行 `custom-20261211T060110457681` 的失败项，已并入上文，此处集中列出以便核对：
+
+1. **`one_cycle_latency_no_early_output` / `match_latency_0`（`expected out_valid=0, got 1`）**：`out_valid` 必须由寄存器驱动，且仅在接收沿 `N` 之后的 `N+1` 沿才置 1；接收沿当拍及之后、`N+1` 沿之前 `out_valid` 必须为 0。禁止任何组合路径将 `out_valid` 提前置位。
+2. **`overlap_output_2/3/5/6`、`match_output_2/3`（match 错位/out_valid 缺失）**：状态转移与输出对齐必须严格按“接收 bit 对应的 match 在下一拍输出”实现；重叠检测状态转移必须正确（`1011` 匹配后回到前缀 `1` 状态）。输出与输入逐 bit 对齐，不得错位一拍或多拍。
+3. **`backpressure_hold`（`out_valid or match changed while out_ready=0`）**：`out_valid=1 && out_ready=0` 时，`out_valid` 与 `match` 必须由寄存器保持，不得被新输入或状态更新覆盖；反压期间 `in_ready=0`。
+4. **`synchronous_reset_midcycle`（`output changed before reset clock edge`）**：复位必须为纯同步复位，时序块敏感列表仅 `posedge clk`，复位判断在块内 `if (!rst_n)`；`rst_n` 在上升沿之间变化不得影响任何寄存器输出。

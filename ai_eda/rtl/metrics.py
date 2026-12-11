@@ -72,6 +72,9 @@ def _mapped_netlist(rtl_path: Path, library_path: Path, top_module: str, work_di
     yosys_input = work_dir / "yosys_input.sv"
     source = rtl_path.read_text(encoding="utf-8")
     source = re.sub(r"\b(localparam|parameter)\s+int\b", r"\1 integer", source)
+    # Yosys 0.9 rejects typed packed parameters, even in -sv mode.
+    # Packed parameters are already implicit vectors; retain ranges and signedness.
+    source = re.sub(r"\b(localparam|parameter)\s+(?:logic|bit|reg)\s+", r"\1 ", source)
     yosys_input.write_text(source, encoding="utf-8")
     script_path.write_text(
         "\n".join(
@@ -130,6 +133,8 @@ def synthesize_metrics(
     vcd_path: Path | None = None,
     vcd_scope: str | None = None,
     top_module: str | None = None,
+    clock_port: str = "clk",
+    clock_period_ns: float = 10,
 ) -> dict[str, Any]:
     """评估映射面积，并在有 OpenROAD 和 VCD 时估算活动相关功耗。
 
@@ -175,7 +180,7 @@ def synthesize_metrics(
 
         sdc_path = work_dir / "clock.sdc"
         # 教师 TB 使用 10 ns 周期；后续可将时钟周期做成任务元数据。
-        sdc_path.write_text("create_clock -name clk -period 10 [get_ports clk]\n", encoding="utf-8")
+        sdc_path.write_text(f"create_clock -name clk -period {float(clock_period_ns)} [get_ports {clock_port}]\n", encoding="utf-8")
         script_path = work_dir / "power.tcl"
         script_path.write_text(
             "\n".join(

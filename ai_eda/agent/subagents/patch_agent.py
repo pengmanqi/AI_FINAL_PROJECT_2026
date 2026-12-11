@@ -133,7 +133,7 @@ class PatchAgent(SubAgent):
     name = "patch_agent"
     title = "06 · Patch Agent"
     node_type = "patch_agent"
-    MODEL_OPTIONS = {"thinking": False}
+    MODEL_OPTIONS = {}
 
     def run(self, diagnosis_handoff: Path, attempt: int) -> Path:
         incoming = self.runtime.read_handoff(diagnosis_handoff)["payload"]

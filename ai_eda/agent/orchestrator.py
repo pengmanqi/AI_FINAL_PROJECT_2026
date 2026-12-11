@@ -162,7 +162,7 @@ def run_agent(
     *,
     thinking: bool = True,
     reasoning_effort: str = "low",
-    temperature: float = 0.2,
+    temperature: float = 0.0,
     max_tokens: int = 60000,
     max_calls: int = 100,
     max_repair_attempts: int = 3,
@@ -183,10 +183,8 @@ def run_agent(
     graph = load_agent_graph()
     if reasoning_effort not in {"low", "high", "max"}:
         raise ValueError("reasoning_effort 无效")
-    # Keep Agent runs comparable: DeepSeek sampling controls are fixed for the
-    # workflow profile and recorded per request. Prompt-page experiments remain configurable.
-    temperature = 0.0
-    thinking = False
+    if not 0 <= float(temperature) <= 2:
+        raise ValueError("temperature 必须在 0 到 2 之间")
     if not 1 <= int(max_calls) <= 1000:
         raise ValueError("max_calls 必须在 1 到 1000 之间")
     if not 0 <= int(max_repair_attempts) <= 3:

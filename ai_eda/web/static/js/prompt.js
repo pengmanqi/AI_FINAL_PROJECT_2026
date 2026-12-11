@@ -1,3 +1,17 @@
+function renderGenerationTokens(target, usage = null, text = "", pending = false) {
+  const node = $(target === "example" ? "#run-token-usage" : "#custom-run-token-usage");
+  if (!node) return;
+  if (usage && Number.isFinite(usage.total_tokens)) {
+    node.textContent = "本次 API tokens：总计 " + usage.total_tokens
+      + " · 输入 " + (usage.prompt_tokens ?? "未返回")
+      + " · 输出（含思考） " + (usage.completion_tokens ?? "未返回");
+  } else if (pending) {
+    node.textContent = "本次生成：已接收 " + text.length + " 字符（思考 + RTL）；API tokens 等待结束返回";
+  } else {
+    node.textContent = "本次 API tokens：供应商未返回 usage，无法确认实际消耗";
+  }
+}
+
 /* ------------------------------ Prompt tab ------------------------------ */
 
 function activePrompt() { return state.prompts.get(state.activePromptId); }
@@ -307,6 +321,7 @@ function renderReport(report = {}) {
 }
 
 function renderRun(run) {
+  renderGenerationTokens("example", run.metadata?.usage);
   state.lastRun = run;
   const report = run.report || {};
   $("#run-id-label").textContent = run.run_id;
@@ -344,6 +359,7 @@ async function generatePrompt() {
   $("#run-status").className = "run-status running";
   $("#run-id-label").textContent = "Generating…";
   beginStreamDisplay("example");
+  renderGenerationTokens("example", null, "", true);
   const startedAt = Date.now();
   const timer = setInterval(() => {
     if (!state.streaming.active) return;
@@ -363,8 +379,10 @@ async function generatePrompt() {
         $("#run-id-label").textContent = event.run_id;
       } else if (event.type === "reasoning") {
         appendStreamDelta("reasoning", event.text);
+        renderGenerationTokens("example", null, state.streaming.reasoning + state.streaming.answer, true);
       } else if (event.type === "answer") {
         appendStreamDelta("answer", event.text);
+        renderGenerationTokens("example", null, state.streaming.reasoning + state.streaming.answer, true);
       } else if (event.type === "done") {
         generated = event.run;
       } else if (event.type === "error") {
@@ -378,6 +396,7 @@ async function generatePrompt() {
     await loadRuns();
   } catch (error) {
     endStreamDisplay();
+    renderGenerationTokens("example");
     $("#run-status").textContent = error.message;
     $("#run-status").className = "run-status error";
     if (state.lastRun) renderResponse();

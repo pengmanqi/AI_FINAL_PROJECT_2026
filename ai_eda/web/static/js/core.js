@@ -3,7 +3,7 @@ const state = {
   prompts: new Map(),
   activePromptId: null,
   activeMainTab: "params",
-  activePromptTab: "example",
+  activePromptTab: "custom",
   activeResponseTab: "combined",
   lastRun: null,
   saveTimer: null,

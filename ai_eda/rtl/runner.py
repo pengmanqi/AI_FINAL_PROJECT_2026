@@ -548,6 +548,9 @@ def evaluate_metrics(run_dir: Path) -> dict[str, Any]:
     rtl_path = _checked_rtl(run_dir, metadata)
     timeout_seconds = int(metadata.get("timeout_seconds", 20))
     power_testbench_path, power_testbench_top = _power_testbench(metadata["task_name"])
+    if metadata.get("power_testbench_path"):
+        power_testbench_path = Path(metadata["power_testbench_path"])
+        power_testbench_top = metadata["power_testbench_top"]
     metrics: dict[str, Any]
     with tempfile.TemporaryDirectory(prefix="ai_eda_metrics_run_") as temp_dir:
         temp_path = Path(temp_dir)
@@ -571,7 +574,10 @@ def evaluate_metrics(run_dir: Path) -> dict[str, Any]:
                     metrics = synthesize_metrics(
                         rtl_path,
                         vcd_path=vcd_path,
-                        vcd_scope=f"{power_testbench_top}/dut",
+                        vcd_scope=metadata.get("vcd_scope", f"{power_testbench_top}/dut"),
+                        top_module=metadata.get("rtl_top_module"),
+                        clock_port=metadata.get("clock_port", "clk"),
+                        clock_period_ns=metadata.get("clock_period_ns", 10),
                     )
                 else:
                     metrics = {
@@ -595,19 +601,9 @@ def evaluate_metrics(run_dir: Path) -> dict[str, Any]:
 def retest_run(run_dir: Path) -> dict[str, Any]:
     """根据实验记录中的显式文件路径，重新执行自动验收。"""
     metadata = _load_run_metadata(run_dir)
-    power_testbench_path, power_testbench_top = _power_testbench(metadata["task_name"])
-    report = test_rtl(
-        task_name=metadata["task_name"],
-        testbench_path=Path(metadata["testbench_path"]),
-        testbench_top=metadata["testbench_top"],
-        rtl_path=run_dir / "generated.sv",
-        power_testbench_path=power_testbench_path,
-        power_testbench_top=power_testbench_top,
-        timeout_seconds=int(metadata.get("timeout_seconds", 20)),
-        run_dir=run_dir,
-        expected_cpu_level=metadata.get("expected_cpu_level"),
-    )
-    save_report(run_dir, report)
+    report = run_testbench(run_dir)
+    if report.get("passed"):
+        report = evaluate_metrics(run_dir)
     return report
 
 

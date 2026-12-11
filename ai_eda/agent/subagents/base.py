@@ -72,7 +72,7 @@ class RunContext:
             {"role": "system", "content": system_prompt},
             {"role": "user", "content": prompt},
         ]
-        stable_options: dict[str, Any] = {"temperature": 0.0, "thinking": False}
+        stable_options: dict[str, Any] = {}
         if model_options:
             stable_options.update(model_options)
         stable_options["json_mode"] = bool(json_mode)
@@ -107,15 +107,19 @@ class RunContext:
         last_persist = 0.0
         request_text = json.dumps(messages, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         event["input_sha256"] = hashlib.sha256(request_text.encode("utf-8")).hexdigest()
+        actual_options = client._request_options(stream=True)
         event["model_request"] = {
             "model": client.model_name,
             "base_url": client.base_url,
-            "temperature": client.temperature if not client.thinking else None,
+            "temperature": actual_options.get("temperature"),
             "thinking": client.thinking,
-            "reasoning_effort": client.reasoning_effort if client.thinking else None,
+            "reasoning_effort": actual_options.get("reasoning_effort"),
             "max_tokens": client.max_tokens,
             "response_format": "json_object" if client.json_mode else "text",
-            "stability_profile": "agent-stable-v1",
+            "stability_profile": "agent-configurable-v2",
+            "requested": {"temperature": client.temperature, "thinking": client.thinking, "reasoning_effort": client.reasoning_effort},
+            "applied_options": actual_options,
+            "thinking_control": actual_options.get("extra_body", {}).get("thinking", {}).get("type", "provider_default"),
         }
         event["streaming"] = True
         event["reasoning"] = ""

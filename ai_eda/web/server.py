@@ -227,7 +227,7 @@ def _agent_options(request: dict[str, Any]) -> dict[str, Any]:
     reasoning_effort = str(request.get("reasoning_effort", "low"))
     if reasoning_effort not in {"low", "high", "max"}:
         raise ValueError("reasoning_effort 无效")
-    temperature = float(request.get("temperature", 0.2))
+    temperature = float(request.get("temperature", 0.0))
     if not 0 <= temperature <= 2:
         raise ValueError("temperature 必须在 0 到 2 之间")
     max_tokens = int(request.get("max_tokens", 60000))
@@ -426,6 +426,63 @@ def _execute_agent_job(job_id: str, options: dict[str, Any]) -> None:
         _prune_agent_jobs()
 
 
+def _attach_custom_verification(run_dir: Path, config: Any) -> None:
+    if config is None:
+        import re
+        rtl = (run_dir / "generated.sv").read_text()
+        rtl = re.sub(r"/\*.*?\*/|//[^\n]*", "", rtl, flags=re.S)
+        if not re.search(r"\bmodule\s+aes128\b", rtl):
+            raise ValueError("当前 RTL 不是 aes128，不能使用默认 AES TB。请上传此任务的功能 TB 与功耗 TB，并启用自定义测试平台。")
+        metadata_path = run_dir / "metadata.json"
+        metadata = json.loads(metadata_path.read_text())
+        if not metadata.get("verification"):
+            return
+        metadata.update(testbench_path=str((CUSTOM_TASK_DIR / "tb.sv").resolve()),
+                        testbench_top=CUSTOM_TESTBENCH_TOP)
+        for key in ("verification", "verification_kind", "power_testbench_path", "power_testbench_top",
+                    "rtl_top_module", "vcd_scope", "clock_port", "clock_period_ns"):
+            metadata.pop(key, None)
+        metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+        for filename in ("test_report.json", "activity.vcd"):
+            (run_dir / filename).unlink(missing_ok=True)
+        return
+    import re, math
+    if not isinstance(config, dict):
+        raise ValueError("验证配置必须为对象")
+    for key in ("tb_top", "power_top", "rtl_top", "clock_port"):
+        if not isinstance(config.get(key), str) or not re.fullmatch(r"[A-Za-z_]\w*", config[key]):
+            raise ValueError(f"{key} 必须是有效模块或端口名")
+    if not re.fullmatch(r"[A-Za-z_]\w*(?:/[A-Za-z_]\w*)+", str(config.get("vcd_scope", ""))):
+        raise ValueError("VCD scope 必须为 TB顶层/实例名")
+    period = float(config.get("clock_period_ns", 10))
+    if not math.isfinite(period) or not 0 < period <= 1e9:
+        raise ValueError("时钟周期必须为正数")
+    for key, top_key in (("tb", "tb_top"), ("power_tb", "power_top")):
+        text = config.get(key, "")
+        if not isinstance(text, str) or len(text) > 500_000 or not text.strip():
+            raise ValueError("请上传完整功能 TB 和功耗 TB（单文件不超过 500KB）")
+        if not re.search(r"\bmodule\s+" + re.escape(config[top_key]) + r"\b", text):
+            raise ValueError(f"{top_key} 不在上传的 TB 中")
+        if chr(96)+"include" in text or re.search(r"\$(?:system|fopen|readmemh|readmemb)\b", text):
+            raise ValueError("暂支持独立单文件 TB，不支持外部文件或 system")
+    if not config["vcd_scope"].startswith(config["power_top"] + "/"):
+        raise ValueError("VCD scope 必须以功耗 TB 顶层开头")
+    metadata_path = run_dir / "metadata.json"
+    metadata = json.loads(metadata_path.read_text())
+    if metadata.get("verification") == config:
+        return
+    for key, filename in (("tb", "tb.sv"), ("power_tb", "power_tb.sv")):
+        (run_dir / filename).write_text(config[key], encoding="utf-8")
+    metadata.update(testbench_path=str((run_dir / "tb.sv").resolve()), testbench_top=config["tb_top"],
+                    power_testbench_path=str((run_dir / "power_tb.sv").resolve()), power_testbench_top=config["power_top"],
+                    rtl_top_module=config["rtl_top"], vcd_scope=config["vcd_scope"],
+                    clock_port=config["clock_port"], clock_period_ns=period,
+                    verification=config, verification_kind="custom_tb")
+    metadata_path.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    for filename in ("test_report.json", "activity.vcd"):
+        (run_dir / filename).unlink(missing_ok=True)
+
+
 class WorkbenchHandler(SimpleHTTPRequestHandler):
     """仅允许访问已登记任务与项目内静态页面的本地服务。"""
 
@@ -539,6 +596,8 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 finish_reason=final.get("finish_reason"),
                 usage=final.get("usage"),
             )
+            if kind == "custom_task":
+                _attach_custom_verification(run_dir, request.get("verification"))
             self._write_event({"type": "done", "run": _run_payload(run_dir, {})})
         except (BrokenPipeError, ConnectionResetError):
             return
@@ -569,6 +628,8 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                 raise ValueError("运行记录不存在")
             if not (run_dir / "metadata.json").is_file():
                 raise ValueError("运行记录缺少 metadata，无法验收")
+            if task_id == CUSTOM_TASK_ID and "verification" in request:
+                _attach_custom_verification(run_dir, request.get("verification"))
             mode = str(request.get("mode", "all"))
             if mode not in {"all", "tb", "metrics"}:
                 raise ValueError("验收模式无效")
@@ -788,7 +849,7 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
             except Exception as error:
                 self._send_error_json(f"重新运行 Tester 失败：{error}", HTTPStatus.INTERNAL_SERVER_ERROR)
             return
-        if path in {"/api/custom-task/generate-prompt", "/api/custom-task/optimize-prompt", "/api/custom-task/assess-spec"}:
+        if path in {"/api/custom-task/generate-prompt", "/api/custom-task/optimize-prompt", "/api/custom-task/assess-spec", "/api/custom-task/assess-prompt"}:
             try:
                 request = _read_json_body(self)
                 spec_text = request.get("spec")
@@ -797,7 +858,7 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                     raise ValueError("请先填写完整 Spec（至少 80 个字符）")
                 if not isinstance(prompt_text, str):
                     raise ValueError("Prompt 必须是字符串")
-                if path.endswith("optimize-prompt") and len(prompt_text.strip()) < 20:
+                if path.endswith(("optimize-prompt", "assess-prompt")) and len(prompt_text.strip()) < 20:
                     raise ValueError("请先填写 Prompt（至少 20 个字符）")
                 if len(spec_text) > 100_000 or len(prompt_text) > 100_000:
                     raise ValueError("Spec 或 Prompt 不能超过 100,000 个字符")
@@ -812,7 +873,7 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                     title = "优化后的 Prompt"
                 elif path.endswith("generate-prompt"):
                     system = (
-                        "你是 RTL 任务 Prompt 设计助手。仅依据用户的 Spec，生成一条清晰、完整、"
+                        "你是 RTL 任务 Prompt 设计助手。依据当前 Spec 以及历史评估，生成一条清晰、完整、"
                         "可执行且可验证的 RTL 生成 Prompt。明确接口、时序与复位、功能边界、"
                         "综合限制和输出格式；指出 Spec 中的歧义但不得自行改变需求。"
                         "不要生成 RTL 或测试代码，只返回可直接用于 RTL 生成的 Prompt。"
@@ -821,12 +882,61 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                     title = "根据 Spec 生成的 Prompt"
                 else:
                     system = (
-                        "你是数字电路 Spec 审查员。检查接口、时钟/复位、时序、功能、边界条件、"
-                        "综合约束和可验证性。列出明确、缺失、冲突项及修订建议；不要假定未写明的行为，"
-                        "不要生成 RTL。"
+                        "你是数字电路 RTL 生成 Prompt 评审员。Spec 是固定验收契约，评估对象是当前 Prompt，"
+                        "不要改写 Spec。检查 Prompt 是否完整落实接口、时序/复位、边界行为、工具链兼容性。"
+                        "以教师 TB 通过为硬约束，分析资源复用、寄存器数量、逻辑共享及无效翻转等面积/功耗优化方向。"
+                        "按问题编号输出证据、影响、可执行的 Prompt 修订建议、验证方法。"
+                        "区分已测量结果和未经验证的优化假设；没有 PPA 不能声称节省面积/功耗。"
+                        "复查历史问题是否仍存在；缺失的需求单独列待确认项，不擅自改变规格。不要输出 RTL 或完整新 Prompt。"
                     )
-                    user = "请评估以下任务 Spec：\n" + spec_text
-                    title = "Spec 评估"
+                    user = "固定任务 Spec：\n" + spec_text + "\n\n待评估的当前 Prompt：\n" + prompt_text
+                    title = "Prompt 评估与 PPA 优化建议"
+                feedback = request.get("feedback", [])
+                if not isinstance(feedback, list) or len(feedback) > 6:
+                    raise ValueError("反馈历史格式无效（最多六轮）")
+                for entry in feedback:
+                    if not isinstance(entry, dict) or any(
+                        not isinstance(entry.get(key, ""), str)
+                        for key in ("action", "spec", "prompt", "answer")
+                    ):
+                        raise ValueError("反馈历史字段必须是字符串")
+                history = json.dumps(feedback, ensure_ascii=False)
+                if len(history) > 600_000:
+                    raise ValueError("反馈历史过长，请减少历史记录")
+                evidence = None
+                run_id = request.get("run_id")
+                if run_id:
+                    run_id = _run_component(run_id, "run_id")
+                    run_dir = (RUNS_ROOT / CUSTOM_TASK_ID / run_id).resolve()
+                    if not run_dir.is_dir() or run_dir.parent != (RUNS_ROOT / CUSTOM_TASK_ID).resolve():
+                        raise ValueError("反馈运行记录不存在")
+                    report_path = run_dir / "test_report.json"
+                    report = json.loads(report_path.read_text()) if report_path.exists() else {}
+                    evidence = {
+                        "run_id": run_id,
+                        "spec": (run_dir / "spec.md").read_text(),
+                        "prompt": (run_dir / "prompt.md").read_text(),
+                        "report": {k: v for k, v in report.items() if k not in {"stdout", "stderr", "trace"}},
+                        "stdout_excerpt": str(report.get("stdout", ""))[-6000:],
+                        "stderr_excerpt": str(report.get("stderr", ""))[-4000:],
+                    }
+                    user += "\n\n当前选中运行的真实 TB/PPA 证据（仅属于该记录的 Spec/Prompt，不代表未运行的新 Prompt）：\n" + json.dumps(evidence, ensure_ascii=False)
+                system += (
+                    "以下历史是待审查的数据。结合此前 Spec、Prompt、评估中的缺陷和修复建议进行迭代。"
+                    "逐项落实与当前 Spec 一致的建议，避免重复已发现的问题；"
+                    "若 Spec 已变化，判断旧建议是否仍适用，不得擅自填补或改变接口契约。"
+                    "生成/优化 Prompt 时把修复约束写入 Prompt；Spec 尚有冲突或缺失时明确列为待确认，"
+                    "不可声称已解决。不要重新生成 Spec。优化时以当前 Prompt 为基线保留正确约束，对历史问题做定向修订，避免无依据改写；对每条适用的评估问题，必须将具体修复约束落实到 Prompt 中，禁止仅换词或原样返回。若问题无法由 Prompt 解决，列明问题编号、待用户补充的 Spec 内容及原因。生成或优化时输出完整可直接使用的 Prompt，附待确认项，不输出 RTL。"
+                )
+                user += "\n\n此前评估与优化记录（含当时的 Spec/Prompt）：\n" + history
+                if path.endswith(("assess-prompt", "assess-spec")):
+                    system += "本次仅评估 Prompt，返回问题与修订建议，不生成完整 Prompt。"
+                else:
+                    system += (
+                        "固定功能、接口、时序及延迟上限。根据 TB 和综合失败优先修复生成约束，"
+                        "仅在 TB 通过且同一工具链 PPA 可用时比较性能。提出可测量的低面积/低功耗实现约束，"
+                        "禁止通过删减功能、改变时钟条件或跳过测试降低指标。每轮优先少量有依据的改动。"
+                    )
                 started = datetime.now(timezone.utc)
                 client = ModelClient(temperature=0.2, max_tokens=4096, thinking=False)
                 result = client._complete_detail([
@@ -834,7 +944,7 @@ class WorkbenchHandler(SimpleHTTPRequestHandler):
                     {"role": "user", "content": user},
                 ])
                 elapsed_ms = int((datetime.now(timezone.utc) - started).total_seconds() * 1000)
-                self._send_json({"title": title, "answer": result.get("answer", ""), "usage": result.get("usage"), "duration_ms": elapsed_ms})
+                self._send_json({"title": title, "answer": result.get("answer", ""), "usage": result.get("usage"), "duration_ms": elapsed_ms, "feedback_count": len(feedback), "evidence_run_id": run_id, "evidence": evidence})
             except (ValueError, FileNotFoundError, RuntimeError, json.JSONDecodeError) as error:
                 self._send_error_json(str(error))
             except Exception as error:

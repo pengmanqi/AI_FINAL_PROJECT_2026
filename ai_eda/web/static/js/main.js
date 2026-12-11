@@ -14,15 +14,17 @@ function activateMainTab(name) {
   }
 }
 
-function activatePromptTab(name) {
-  state.activePromptTab = name;
-  $$("[data-prompt-tab]").forEach((button) => button.classList.toggle("active", button.dataset.promptTab === name));
-  $("#example-view").classList.toggle("hidden", name !== "example");
-  $("#custom-task-view").classList.toggle("hidden", name !== "custom");
-  $(".prompt-example-notice")?.classList.toggle("hidden", name !== "example");
+function activatePromptTab() {
+  state.activePromptTab = "custom";
+  $("#custom-task-view").classList.remove("hidden");
 }
 
 function bindAgentToolbar() {
+  $("#agent-thinking").addEventListener("change", () => {
+    const enabled = $("#agent-thinking").checked;
+    $("#agent-reasoning-effort").disabled = !enabled;
+    $("#agent-temperature").disabled = enabled;
+  });
   $("#agent-run-button").addEventListener("click", () => runAgent());
   $("#agent-resume-button").addEventListener("click", () => resumeAgentRun());
   $("#agent-stop-button").addEventListener("click", cancelAgentRun);
@@ -123,11 +125,11 @@ function bindEvents() {
     state.activeResponseTab = button.dataset.responseTab;
     renderResponse();
   }));
-  $("#run-button").addEventListener("click", generatePrompt);
-  $("#run-tb-button").addEventListener("click", runPromptTB);
-  $("#run-metric-button").addEventListener("click", runPromptMetric);
-  $("#refresh-runs").addEventListener("click", () => loadRuns().catch(() => {}));
-  $("#clear-runs").addEventListener("click", clearRuns);
+
+
+
+
+
   $("#custom-prompt-editor").addEventListener("input", scheduleCustomTaskSave);
   $("#custom-spec-editor").addEventListener("input", scheduleCustomTaskSpecSave);
   $("#custom-generate-prompt").addEventListener("click", generateCustomTaskPrompt);
@@ -153,7 +155,7 @@ function bindEvents() {
       }
     });
   };
-  warnThinkingBudget($("#thinking"), $("#max-tokens"));
+
   warnThinkingBudget($("#custom-thinking"), $("#custom-max-tokens"));
   bindApiKeyControls();
   bindAgentToolbar();
@@ -166,14 +168,12 @@ async function initialize() {
     const payload = await api("/api/state");
     state.task = payload.task;
     payload.task.prompts.forEach((prompt) => state.prompts.set(prompt.id, prompt));
-    $("#task-title").textContent = payload.task.title;
-    selectPrompt(payload.task.prompts[0]?.id);
-    await Promise.all([loadRuns(), loadAgentGraph(), loadAgentRuns(), loadParamLab(), loadApiKeyStatus(), loadCustomTaskState()]);
+
+
+    await Promise.all([loadAgentGraph(), loadAgentRuns(), loadParamLab(), loadApiKeyStatus(), loadCustomTaskState()]);
     applyView();
   } catch (error) {
-    $("#task-title").textContent = "Unable to load local workbench";
-    $("#run-status").textContent = error.message;
-    $("#run-status").className = "run-status error";
+    setCustomTaskStatus(error.message, "error");
     showToast(error.message, "error");
   }
 }

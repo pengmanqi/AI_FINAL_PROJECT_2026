@@ -80,107 +80,12 @@
         </section>
 
         <section id="prompt-view" class="main-view hidden">
-          <div class="sub-tabs" aria-label="Prompt pages">
-            <button class="sub-tab active" data-prompt-tab="example">优化示例</button>
-            <button class="sub-tab" data-prompt-tab="custom">自定义 RTL 任务</button>
-          </div>
-
-          <aside class="prompt-example-notice"><strong>示例参考</strong><span>此页展示 ready-valid 重叠序列检测器的 Prompt 优化流程。它是固定示例，不代表你的自定义任务；请切换到“自定义 RTL 任务”输入自己的 Spec 和 Prompt。</span></aside>
-
-          <section id="example-view" class="prompt-workspace-layout">
-            <aside class="left-rail">
-              <div class="panel task-card">
-                <p class="eyebrow">CURRENT TASK</p>
-                <h1 id="task-title">Loading fixed example…</h1>
-                <p class="task-meta">READY / VALID · OVERLAP DETECTION</p>
-              </div>
-
-              <div class="panel prompt-stages">
-                <div class="panel-heading">
-                  <span>Prompt stages</span>
-                  <span id="stage-count" class="muted">0</span>
-                </div>
-                <div id="prompt-list" class="stage-list"></div>
-              </div>
-
-              <div class="panel run-history">
-                <div class="panel-heading"><span>Recent runs</span><span class="run-history-actions"><button id="refresh-runs" class="text-button">Refresh</button><button id="clear-runs" class="text-button danger-text">Clear</button></span></div>
-                <div id="run-list" class="run-list empty-copy">No runs for this task yet</div>
-              </div>
-            </aside>
-
-            <section class="editor-column">
-              <article class="panel prompt-panel">
-                <div class="panel-heading prompt-heading">
-                  <div>
-                    <span>PROMPT · READ ONLY</span>
-                    <p id="prompt-description" class="panel-description"></p>
-                  </div>
-                  <span class="read-only">READ ONLY</span>
-                </div>
-                <textarea id="prompt-editor" spellcheck="false" aria-label="Example prompt read-only view" readonly></textarea>
-                <div class="editor-footer">
-                  <span id="prompt-file" class="muted"></span>
-                  <span class="muted">This fixed example is read-only; use the custom task page for your own design</span>
-                </div>
-              </article>
-
-              <article class="panel run-panel">
-                <div class="run-controls">
-                  <div>
-                    <p class="eyebrow">EXECUTION</p>
-                    <h2>Generate RTL & Verify</h2>
-                    <p>Stream RTL generation first; then run the fixed testbench and area/power evaluation separately.</p>
-                  </div>
-                  <button id="run-button" class="run-button"><span class="play-icon">▶</span> Generate RTL</button>
-                </div>
-                <div class="config-row">
-                  <label>Temperature <input id="temperature" type="number" min="0" max="2" step="0.1" value="0.2" /></label>
-                  <label>Max tokens <input id="max-tokens" type="number" min="1" max="60000" step="1" value="4096" /></label>
-                  <label class="switch-label"><input id="thinking" type="checkbox" /><span class="switch"></span>Request model reasoning</label>
-                  <label>Reasoning <select id="reasoning-effort"><option value="low">low</option><option value="high" selected>high</option><option value="max">max</option></select></label>
-                </div>
-                <p id="run-status" class="run-status">Ready. Generate RTL, run the fixed testbench, then evaluate synthesis metrics.</p>
-              </article>
-            </section>
-
-            <aside class="result-column">
-              <article class="panel model-panel">
-                <div class="panel-heading"><span>MODEL RESPONSE</span><span id="run-id-label" class="muted">Not run yet</span></div>
-                <div class="response-tabs">
-                  <button class="response-tab active" data-response-tab="combined">Reasoning + Final answer</button>
-                  <button class="response-tab" data-response-tab="rtl">Generate RTL</button>
-                </div>
-                <div id="response-content" class="response-content empty-copy">Reasoning and final answer appear here after generation.</div>
-              </article>
-
-              <article class="panel tb-panel">
-                <div class="panel-heading">
-                  <span>TESTBENCH RESULT</span>
-                  <span class="panel-heading-actions"><button id="run-tb-button" class="secondary-button panel-action-button" type="button" disabled>Run TB</button><span id="tb-badge" class="result-badge neutral">NO RUN</span></span>
-                </div>
-                <p id="tb-summary" class="tb-summary">No test result yet.</p>
-                <div id="trace-wrap" class="trace-wrap empty-copy">Fixed testbench cycle traces appear after simulation.</div>
-                <details class="raw-output"><summary>Raw TB output</summary><pre id="tb-stdout">—</pre></details>
-              </article>
-
-              <article class="panel metrics-panel">
-                <div class="panel-heading"><span>CIRCUIT METRICS</span><span class="panel-heading-actions"><button id="run-metric-button" class="secondary-button panel-action-button" type="button" disabled>Evaluate metrics</button><span class="read-only">SYNTHESIS</span></span></div>
-                <div class="metric-grid">
-                  <div class="metric"><span>Area</span><strong id="metric-area">—</strong><small id="metric-unit">Awaiting simulation</small></div>
-                  <div class="metric"><span>Power</span><strong id="metric-power">—</strong><small>Needs activity data</small></div>
-                  <div class="metric"><span>Toolchain</span><strong id="metric-status">—</strong><small id="metric-note">Yosys / VerilogPAD</small></div>
-                </div>
-              </article>
-            </aside>
-          </section>
-
-          <section id="custom-task-view" class="prompt-workspace-layout hidden">
+          <section id="custom-task-view" class="prompt-workspace-layout">
             <aside class="left-rail">
               <div class="panel task-card">
                 <p class="eyebrow">CUSTOM RTL TASK</p>
                 <h1 id="custom-task-title">Loading custom task…</h1>
-                <p class="task-meta">USER SPEC · AES-128 TESTBENCH · AREA / POWER</p>
+                <p class="task-meta">USER SPEC · SELECTED TB · AREA / POWER</p>
               </div>
 
               <div class="panel run-history">
@@ -191,9 +96,9 @@
 
             <section class="editor-column">
               <article class="panel spec-panel">
-                <div class="panel-heading prompt-heading"><div><span>SPEC · Editable task definition</span><p class="panel-description">AES-128 is a gray editable starting point. Replace it with your own specification or edit the default text.</p></div><span id="custom-spec-save-status" class="save-status">Browser draft</span></div>
+                <div class="panel-heading prompt-heading"><div><span>SPEC · Editable task definition</span><p class="panel-description">AES-128 is a gray editable starting point. Replace it with your own specification or edit the default text.</p></div><span class="panel-heading-actions"><span id="custom-spec-save-status" class="save-status">AES-128 默认 Spec</span></span></div>
                 <textarea id="custom-spec-editor" spellcheck="false" aria-label="Custom RTL task specification" placeholder="Describe the module interface, reset and timing behavior, functional requirements, corner cases, synthesis constraints, and verification criteria…"></textarea>
-                <div class="editor-footer"><span class="muted">Editable specification</span><span>Verification uses the fixed AES-128 testbench</span></div>
+                <div class="editor-footer"><span class="muted">Editable specification</span><span>Verification uses uploaded TB when enabled; otherwise AES-128</span></div>
               </article>
 
               <article class="panel prompt-panel">
@@ -211,19 +116,22 @@
                 </div>
                 <div class="custom-prompt-actions">
                   <button id="custom-generate-prompt" class="secondary-button" type="button">根据 Spec 生成 Prompt</button>
-                  <button id="custom-optimize-prompt" class="secondary-button" type="button">继续优化 Prompt</button>
-                  <button id="custom-assess-spec" class="secondary-button" type="button">评估 Spec</button>
+                  <button id="custom-optimize-prompt" class="secondary-button" type="button">根据反馈优化 Prompt</button>
+                  <button id="custom-assess-spec" class="secondary-button" type="button">评估当前 Prompt</button>
+                  <button id="custom-reset-feedback" class="secondary-button" type="button">开始新任务 / 清除反馈</button>
                   <span id="custom-assistant-status" class="muted" aria-live="polite"></span>
                 </div>
+                <p class="muted">固定 Spec → 生成 Prompt → 评估 Prompt → 根据反馈优化 → 生成 RTL / TB / PPA。评估与优化引用当前选中运行的实测结果；PPA 改善需重新运行验证。切换任务请清除反馈。</p>
                 <section id="custom-assistant-result" class="assistant-result hidden" aria-live="polite"></section>
               </article>
+
 
               <article class="panel run-panel">
                 <div class="run-controls">
                   <div>
                     <p class="eyebrow">EXECUTION</p>
                     <h2>Generate RTL & Verify</h2>
-                    <p>Stream RTL generation first; then run the fixed AES-128 testbench and area/power evaluation separately.</p>
+                    <p>Stream RTL generation first; then run the selected testbench and area/power evaluation.</p>
                   </div>
                   <button id="custom-run-button" class="run-button"><span class="play-icon">▶</span> Generate RTL</button>
                 </div>
@@ -233,6 +141,7 @@
                   <label class="switch-label"><input id="custom-thinking" type="checkbox" /><span class="switch"></span>Request model reasoning</label>
                   <label>Reasoning <select id="custom-reasoning-effort"><option value="low">low</option><option value="high" selected>high</option><option value="max">max</option></select></label>
                 </div>
+                <p id="custom-run-token-usage" class="muted" aria-live="polite">本次生成 tokens：尚未开始</p>
                 <p id="custom-run-status" class="run-status">Ready. Generate RTL streams output and saves a run; Run TB and Evaluate metrics then validate and synthesize it.</p>
               </article>
             </section>
@@ -247,10 +156,24 @@
                 <div id="custom-response-content" class="response-content empty-copy">Model response will appear here; switch tabs to inspect extracted RTL.</div>
               </article>
 
+              <article class="panel verification-panel">
+                <div class="panel-heading"><span>VERIFICATION SETUP</span><span class="read-only">CUSTOM TB</span></div>
+                <div class="verification-body">
+                  <label class="switch-label verification-toggle"><input id="custom-use-tb" type="checkbox"><span class="switch"></span>使用自定义测试平台</label>
+                  <p class="panel-description">上传两份独立 TB，检查自动识别的配置。关闭时使用默认 AES-128 TB。</p>
+                  <div class="verification-uploads">
+                    <label class="verification-upload"><span class="eyebrow">FUNCTIONAL</span><strong>功能验证 TB</strong><small>检查握手、复位与功能结果</small><input id="custom-upload-tb" type="file" accept=".sv,.v"></label>
+                    <label class="verification-upload"><span class="eyebrow">ACTIVITY</span><strong>功耗采样 TB</strong><small>通过 +vcd 输出活动文件</small><input id="custom-upload-power" type="file" accept=".sv,.v"></label>
+                  </div>
+                  <details class="verification-settings" open><summary>模块与时钟配置</summary><div id="custom-tb-config" class="verification-fields"></div></details>
+                  <p id="custom-tb-notice" class="verification-notice" aria-live="polite">未上传自定义 TB · 支持单文件 .sv / .v，最大 500KB</p>
+                  <p class="verification-footnote">TB 与配置随运行保存。修改后需重新验证；多文件 include 暂不支持。</p>
+                </div>
+              </article>
               <article class="panel tb-panel">
                 <div class="panel-heading"><span>TESTBENCH RESULT</span><span class="panel-heading-actions"><button id="custom-run-tb-button" class="secondary-button panel-action-button" type="button" disabled>Run TB</button><span id="custom-tb-badge" class="result-badge neutral">NO RUN</span></span></div>
                 <p id="custom-tb-summary" class="tb-summary">No test result yet.</p>
-                <div id="custom-trace-wrap" class="trace-wrap empty-copy">Fixed testbench handshake, vectors, and reset checks will appear here after simulation.</div>
+                <div id="custom-trace-wrap" class="trace-wrap empty-copy">Selected TB events and checks will appear here after simulation.</div>
                 <details class="raw-output"><summary>Raw TB output</summary><pre id="custom-tb-stdout">—</pre></details>
               </article>
 
@@ -431,7 +354,10 @@
       <form id="agent-run-config-form" method="dialog">
         <span class="dialog-kicker">RUN CONFIG</span>
         <h2>Run configuration</h2>
-        <p class="field-hint">Applies to the next Run Agent. Stable profile: temperature 0, thinking off; JSON mode is used for structured outputs.</p>
+        <p class="field-hint">默认 Temperature 0、Thinking off。Thinking 开启时温度通常不发送；参数按当前模型适配，节点记录实际请求。部分推理模型不支持关闭推理，off 时使用供应商默认行为。</p>
+        <label class="field-label inline">Temperature <input id="agent-temperature" type="number" min="0" max="2" step="0.1" value="0" /></label>
+        <label class="switch-label"><input id="agent-thinking" type="checkbox" /><span class="switch"></span>Thinking</label>
+        <label class="field-label inline">Reasoning effort <select id="agent-reasoning-effort" disabled><option value="low" selected>low</option><option value="high">high</option><option value="max">max</option></select></label>
         <label class="field-label inline">Max tokens <input id="agent-max-tokens" type="number" min="1" max="60000" step="1" value="60000" /></label>
         <label class="field-label inline">Max calls <input id="agent-max-calls" type="number" min="1" max="1000" step="1" value="100" /></label>
         <label class="field-label inline">Max Tester rounds <input id="agent-max-repair-attempts" type="number" min="1" max="4" step="1" value="4" /></label>
